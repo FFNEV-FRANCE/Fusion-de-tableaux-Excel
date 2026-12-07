@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fusion de tableaux Excel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: outil de travail net, précis, rassurant — on voit ce qui sera fusionné avant d'exporter.
+   IDEA: une table de raccordement : chaque colonne source branchée sur une colonne cible.
+   PICTURE: la zone de dépôt puis le tableau de correspondances et l'aperçu, en grand.
+   COLOUR and TYPE: bande ciel #4fb3e8, encre #10223a, orange #ff7a1a pour ce qui demande attention ; Outfit 600 + Inter.
+   LAYOUT: bandeau titre + dépôt, puis options, correspondances, aperçu, export ; une colonne sous 600px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1fa);--sky:light-dark(#4fb3e8,#1d5f86);--soft:light-dark(#eaf5fc,#12253a);--line:light-dark(#d3e3ef,#24405c);--mut:light-dark(#4b6077,#9fb4c8);--or:#ff7a1a;--ok:light-dark(#1f7a4d,#5fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;text-wrap:balance;margin:0}
+h2{font-size:24px;margin-bottom:12px}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:auto}
+.mut{color:var(--mut);font-size:14px}
+button,select,input{font:inherit;font-size:16px;color:var(--ink)}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+button.pri{background:var(--or);border-color:var(--or);color:#1a0d00}button:disabled{opacity:.45;cursor:not-allowed}
+select,input[type=text],input[type=number]{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px}
+:focus-visible{outline:3px solid var(--or);outline-offset:2px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:middle}th{background:var(--soft);font-weight:600;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--sky);color:#0b1726}
+:root[data-theme=dark] .top{color:#e8f1fa}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .top{color:#e8f1fa}}
+.top h1{font-size:clamp(32px,5vw,48px)}
+.top p{max-width:68ch;margin:10px 0 22px}
+.drop{border:2px dashed currentColor;border-radius:16px;padding:clamp(22px,4vw,40px);display:grid;gap:14px;justify-items:start;background:color-mix(in srgb,var(--bg) 82%,transparent);color:var(--ink);transition:background .2s}
+.drop.on{background:var(--bg);border-style:solid;border-color:var(--or)}
+.drop strong{font-family:Outfit,sans-serif;font-size:22px;font-weight:600}
+.files{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:4px 6px 4px 12px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:14px}
+.chip button{min-height:32px;padding:0 10px;border:0;background:transparent}
+</style>
+<header class="band top"><div class="wrap">
+  <h1>Fusion de tableaux Excel</h1>
+  <p>Dépose plusieurs fichiers .xlsx, .xls ou .csv. L'outil trouve la ligne d'en-tête et fait correspondre les colonnes par nom, puis par position quand les fichiers ont la même structure. Tu corriges ce qui doit l'être, puis tu exportes un seul classeur. Les fichiers restent dans ton navigateur.</p>
+  <label class="drop" id="drop">
+    <strong>Glisse tes fichiers ici</strong>
+    <span class="mut">ou clique pour les choisir — plusieurs fichiers à la fois</span>
+    <input type="file" id="pick" multiple accept=".xlsx,.xls,.xlsm,.csv,.ods" hidden>
+    <span class="files" id="files"></span>
+  </label>
+  <p class="mut" id="status" role="status" style="margin:12px 0 0">Aucun fichier chargé.</p>
+</div></header>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.opt{display:grid;gap:6px;font-size:14px;font-weight:600}
+.opt .mut{font-weight:400}
+.check{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;font-size:15px}
+.check input{width:20px;height:20px;accent-color:var(--or)}
+</style>
+<section class="band" id="optBand" hidden><div class="wrap">
+  <h2>Options de fusion</h2>
+  <div class="grid">
+    <label class="check"><input type="checkbox" id="optSrc" checked> Ajouter une colonne « Fichier(s) source »</label>
+    <label class="opt">Doublons
+      <select id="optDup">
+        <option value="same">Retirer les lignes strictement identiques</option>
+        <option value="key">Retirer selon une colonne clé (garder la 1re)</option>
+        <option value="none">Tout garder</option>
+      </select>
+    </label>
+    <label class="opt" id="keyWrap" hidden>Colonne clé<select id="optKey"></select></label>
+    <label class="opt">Nom du fichier exporté<input type="text" id="optName" value="fusion.xlsx"></label>
+  </div>
+</div></section>
+
+<style>
+.src{border:1px solid var(--line);border-radius:12px;margin-bottom:12px;background:var(--bg)}
+.src>summary{cursor:pointer;padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;list-style:none}
+.src>summary::before{content:"▸";transition:transform .2s}.src[open]>summary::before{transform:rotate(90deg)}
+.src>summary b{font-weight:600;overflow-wrap:anywhere}
+.tag{font-size:13px;padding:2px 9px;border-radius:999px;background:var(--soft);white-space:nowrap}
+.tag.pos,.k-pos{color:#1a0d00;background:#ffd2b0}.tag.new{background:var(--or);color:#1a0d00}.tag.ok{color:var(--ok)}
+.srcIn{padding:0 16px 16px}
+.srcBar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px;font-size:14px}
+.srcBar input[type=number]{width:90px}
+td select{width:100%;min-width:180px;min-height:38px;font-size:15px}
+.k{font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}.k-exact{color:var(--ok)}.k-new{background:var(--or);color:#1a0d00}.k-man{background:var(--sky)}.k-skip{color:var(--mut)}
+</style>
+<section class="band" id="mapBand" hidden style="background:var(--soft)"><div class="wrap">
+  <h2>Correspondance des colonnes</h2>
+  <p class="mut" style="margin-top:0">Le premier fichier sert de référence. Les colonnes en <span class="k k-pos">par position</span> ou <span class="k k-new">nouvelle</span> méritent un coup d'œil. Chaque correspondance se change avec le menu.</p>
+  <div id="maps"></div>
+</div></section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:18px}
+.stats div{background:var(--bg);padding:14px 16px}.stats b{display:block;font-family:Outfit,sans-serif;font-size:clamp(26px,4vw,36px);font-weight:600;line-height:1.1}
+.stats span{font-size:13px;color:var(--mut)}
+.prev{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.prev td{white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.act{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+</style>
+<section class="band" id="outBand" hidden><div class="wrap">
+  <h2 id="outTitle">Résultat</h2>
+  <div class="stats" id="stats"></div>
+  <div class="prev scroll"><table id="prev"></table></div>
+  <p class="mut" id="prevNote"></p>
+  <div class="act">
+    <button class="pri" id="go">Télécharger le fichier fusionné (.xlsx)</button>
+    <span class="mut" id="dlMsg" role="status"></span>
+  </div>
+  <p class="mut">Le classeur contient l'onglet « Fusion » et un onglet « Contrôle » : lignes par fichier, correspondances appliquées, doublons retirés.</p>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const blank=v=>v===null||v===undefined||(typeof v==='string'&&v.trim()==='');
+const fmt=n=>n.toLocaleString('fr-FR');
+let files=[],sources=[],outCols=[],result=null;
+
+function detectHeader(rows){
+  let best=0,score=-1;
+  for(let i=0;i<Math.min(rows.length,15);i++){
+    const r=rows[i]||[],vals=r.filter(v=>!blank(v));
+    if(!vals.length)continue;
+    const nums=vals.every((v,j)=>String(v).trim()===String(j+1));
+    const txt=vals.filter(v=>typeof v==='string'&&!/^\d+$/.test(v.trim())).length;
+    const s=nums?-1:txt;
+    if(s>score){score=s;best=i}
+  }
+  return best;
+}
+async function addFiles(list){
+  $('status').textContent='Lecture en cours…';
+  for(const f of list){
+    try{
+      const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});
+      const sheets=wb.SheetNames.map(n=>{
+        const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null,blankrows:true});
+        return {name:n,rows,hdr:detectHeader(rows),use:false,ov:{}};
+      });
+      const first=sheets.find(s=>s.rows.some(r=>r&&r.some(v=>!blank(v))));
+      if(first)first.use=true;
+      files.push({name:f.name,sheets});
+    }catch(e){$('status').textContent='Impossible de lire '+f.name}
+  }
+  refresh();
+}
+function buildSources(){
+  sources=[];
+  for(const f of files)for(const s of f.sheets)if(s.use){
+    const h=(s.rows[s.hdr]||[]).map(v=>blank(v)?'':String(v).trim());
+    let last=h.length;
+    const data=s.rows.slice(s.hdr+1).filter(r=>r&&r.some(v=>!blank(v)));
+    for(const r of data)for(let i=r.length-1;i>=0;i--)if(!blank(r[i])){last=Math.max(last,i+1);break}
+    while(last>0&&!h[last-1]&&!data.some(r=>!blank(r[last-1])))last--;
+    const heads=Array.from({length:last},(_,i)=>h[i]||'Colonne '+(i+1));
+    const multi=f.sheets.filter(x=>x.use).length>1;
+    sources.push({file:f,sheet:s,label:f.name+(multi?' ['+s.name+']':''),heads,data});
+  }
+}
+function computeMap(){
+  outCols=[];const byNorm=new Map();
+  const addCol=label=>{let k=norm(label)||'col',id=k,n=2;while(outCols.some(c=>c.id===id))id=k+'#'+n++;const c={id,label};outCols.push(c);if(!byNorm.has(norm(label)))byNorm.set(norm(label),c);return c};
+  sources.forEach((src,si)=>{
+    const used=new Set();src.map=[];
+    if(si===0){src.heads.forEach(h=>{const c=addCol(h);src.map.push({id:c.id,kind:'exact'});used.add(c.id)})}
+    else{
+      src.heads.forEach((h,i)=>{const c=byNorm.get(norm(h));if(c&&!used.has(c.id)){src.map[i]={id:c.id,kind:'exact'};used.add(c.id)}});
+      const ref=sources[0];
+      src.heads.forEach((h,i)=>{
+        if(src.map[i])return;
+        if(src.heads.length===ref.heads.length){const id=ref.map[i]&&ref.map[i].id;if(id&&!used.has(id)){src.map[i]={id,kind:'pos'};used.add(id);return}}
+        src.map[i]=null;
+      });
+      src.heads.forEach((h,i)=>{if(!src.map[i]){const c=byNorm.get(norm(h))&&!used.has(byNorm.get(norm(h)).id)?byNorm.get(norm(h)):addCol(h);src.map[i]={id:c.id,kind:'new'};used.add(c.id)}});
+    }
+    const ov=src.sheet.ov;
+    for(const i in ov){
+      const v=ov[i];
+      if(v==='skip')src.map[i]={id:null,kind:'skip'};
+      else if(v==='new'){const c=addCol(src.heads[i]);src.map[i]={id:c.id,kind:'new'}}
+      else if(outCols.some(c=>c.id===v))src.map[i]={id:v,kind:'man'};
+    }
+  });
+  const usedIds=new Set(sources.flatMap(s=>s.map.map(m=>m.id)));
+  outCols=outCols.filter(c=>usedIds.has(c.id));
+}
+function merge(){
+  const dup=$('optDup').value,keyId=$('optKey').value,withSrc=$('optSrc').checked;
+  const idx=new Map(outCols.map((c,i)=>[c.id,i]));
+  const rows=[],seen=new Map(),dups=[],conflicts=[];let read=0;
+  const sig=r=>JSON.stringify(r.map(v=>v instanceof Date?v.toISOString():blank(v)?null:v));
+  for(const src of sources){
+    src.count=src.data.length;read+=src.count;
+    for(const r of src.data){
+      const o=new Array(outCols.length).fill(null);
+      src.map.forEach((m,i)=>{if(m&&m.id!==null){const j=idx.get(m.id);if(blank(o[j])&&!blank(r[i]))o[j]=r[i]}});
+      let k=null;
+      if(dup==='same')k=sig(o);
+      else if(dup==='key'&&idx.has(keyId)){const v=o[idx.get(keyId)];if(!blank(v))k=String(v instanceof Date?v.toISOString():v).trim()}
+      if(k!==null&&seen.has(k)){
+        const first=seen.get(k);
+        if(!first.src.includes(src.label))first.src.push(src.label);
+        const same=dup==='same'||sig(first.vals)===sig(o);
+        (same?dups:conflicts).push([dup==='key'?k:(o.find(v=>!blank(v))??''),first.src[0],src.label]);
+        continue;
+      }
+      const rec={vals:o,src:[src.label]};rows.push(rec);if(k!==null)seen.set(k,rec);
+    }
+  }
+  result={rows,dups,conflicts,read,withSrc};
+}
+function render(){
+  const any=files.length>0;
+  $('optBand').hidden=$('mapBand').hidden=$('outBand').hidden=!sources.length;
+  $('files').innerHTML=files.map((f,i)=>`<span class="chip">${esc(f.name)}<button type="button" data-rm="${i}" aria-label="Retirer ${esc(f.name)}">✕</button></span>`).join('');
+  $('status').textContent=any?`${files.length} fichier${files.length>1?'s':''} chargé${files.length>1?'s':''}, ${sources.length} tableau${sources.length>1?'x':''} à fusionner.`:'Aucun fichier chargé.';
+  if(!sources.length)return;
+  const ks=$('optKey'),kv=ks.value;
+  ks.innerHTML=outCols.map(c=>`<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('');
+  if(outCols.some(c=>c.id===kv))ks.value=kv;
+  $('keyWrap').hidden=$('optDup').value!=='key';
+  const opts=outCols.map(c=>`<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('');
+  const open=new Set([...document.querySelectorAll('.src[open]')].map(d=>d.dataset.k));
+  const showAll=new Set([...document.querySelectorAll('.all:checked')].map(d=>d.dataset.k));
+  const lab={exact:'identique',pos:'par position',new:'nouvelle',man:'manuel',skip:'ignorée'};
+  $('maps').innerHTML=files.map((f,fi)=>f.sheets.map((s,si)=>{
+    const key=fi+'-'+si,src=sources.find(x=>x.sheet===s);
+    const cnt=src?src.map.reduce((a,m)=>(a[m.kind]=(a[m.kind]||0)+1,a),{}):{};
+    const all=showAll.has(key)||sources[0]===src;
+    const list=src?src.heads.map((h,i)=>({h,i,m:src.map[i]})).filter(x=>all||x.m.kind!=='exact'):[];
+    return `<details class="src" data-k="${key}"${open.has(key)?' open':''}><summary><b>${esc(f.name)}</b><span class="mut">${esc(s.name)}</span>${src?`<span class="tag">${fmt(src.data.length)} lignes · ${src.heads.length} col.</span>${cnt.exact?`<span class="tag ok">${cnt.exact} identiques</span>`:''}${cnt.pos?`<span class="tag pos">${cnt.pos} par position</span>`:''}${cnt.new?`<span class="tag new">${cnt.new} nouvelles</span>`:''}${cnt.man?`<span class="tag">${cnt.man} manuelles</span>`:''}${cnt.skip?`<span class="tag">${cnt.skip} ignorées</span>`:''}`:'<span class="tag">non inclus</span>'}</summary>
+    <div class="srcIn"><div class="srcBar">
+      <label class="check"><input type="checkbox" data-use="${key}"${s.use?' checked':''}> Inclure cette feuille</label>
+      <label>Ligne d'en-tête <input type="number" min="1" max="${s.rows.length}" value="${s.hdr+1}" data-hdr="${key}"></label>
+      ${src&&sources[0]!==src?`<label class="check"><input type="checkbox" class="all" data-k="${key}"${all?' checked':''}> Afficher aussi les colonnes identiques</label>`:''}
+      ${Object.keys(s.ov).length?`<button type="button" data-reset="${key}">Annuler mes changements</button>`:''}
+    </div>
+    ${src?(list.length?`<div class="scroll"><table class="stack"><thead><tr><th>Colonne source</th><th>Va dans</th><th>Mode</th></tr></thead><tbody>${list.map(x=>`<tr><td>${esc(x.h)}</td><td><select data-ov="${key}:${x.i}" aria-label="Destination de ${esc(x.h)}">${opts}<option value="new">➕ Nouvelle colonne</option><option value="skip">Ignorer</option></select></td><td><span class="k k-${x.m.kind}">${lab[x.m.kind]}</span></td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Toutes les colonnes correspondent par leur nom.</p>'):''}
+    </div></details>`}).join('')).join('');
+  document.querySelectorAll('select[data-ov]').forEach(el=>{const[k,i]=el.dataset.ov.split(':');const src=sources.find(x=>x.sheet===sheetOf(k));const m=src.map[i];el.value=m.kind==='skip'?'skip':m.id});
+  const r=result,cols=(r.withSrc?['Fichier(s) source']:[]).concat(outCols.map(c=>c.label));
+  $('stats').innerHTML=[[sources.length,'tableaux'],[r.read,'lignes lues'],[r.dups.length,'doublons retirés'],[r.rows.length,'lignes finales'],[cols.length,'colonnes']].map(([n,l])=>`<div><b>${fmt(n)}</b><span>${l}</span></div>`).join('');
+  $('outTitle').textContent=`${fmt(r.rows.length)} lignes prêtes à exporter`;
+  const show=v=>v instanceof Date?v.toLocaleDateString('fr-FR'):v;
+  $('prev').innerHTML=`<thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.rows.slice(0,30).map(x=>`<tr>${(r.withSrc?[x.src.join(' ; ')]:[]).concat(x.vals).map(v=>`<td>${esc(show(v))}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('prevNote').textContent=(r.rows.length>30?`Aperçu des 30 premières lignes sur ${fmt(r.rows.length)}. `:'')+(r.conflicts.length?`⚠ ${r.conflicts.length} ligne(s) avaient la même clé avec un contenu différent : seule la première est gardée, la liste est dans l'onglet Contrôle.`:'');
+}
+const sheetOf=k=>{const[a,b]=k.split('-').map(Number);return files[a].sheets[b]};
+function refresh(){buildSources();if(sources.length){computeMap();merge()}else result=null;render()}
+
+function exportBook(){
+  const r=result,cols=(r.withSrc?['Fichier(s) source']:[]).concat(outCols.map(c=>c.label));
+  const aoa=[cols].concat(r.rows.map(x=>(r.withSrc?[x.src.join(' ; ')]:[]).concat(x.vals)));
+  const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true});
+  ws['!cols']=cols.map((c,i)=>({wch:i===0&&r.withSrc?36:Math.min(40,Math.max(12,String(c).length+2))}));
+  ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:aoa.length-1,c:cols.length-1}})};
+  const lab={exact:'Même nom',pos:'Par position',new:'Nouvelle colonne',man:'Choix manuel',skip:'Ignorée'};
+  const c=[['Fichier','Feuille',"Ligne d'en-tête",'Lignes de données','Identiques','Par position','Nouvelles','Manuelles','Ignorées']];
+  for(const s of sources){const k=s.map.reduce((a,m)=>(a[m.kind]=(a[m.kind]||0)+1,a),{});c.push([s.file.name,s.sheet.name,s.sheet.hdr+1,s.data.length,k.exact||0,k.pos||0,k.new||0,k.man||0,k.skip||0])}
+  c.push([],['Total lignes lues',r.read],['Doublons retirés',r.dups.length],['Lignes dans « Fusion »',r.rows.length],['Mode doublons',$('optDup').selectedOptions[0].text]);
+  c.push([],['Correspondances (hors noms identiques)'],['Fichier source','Colonne source','Colonne cible','Mode']);
+  const lbl=new Map(outCols.map(x=>[x.id,x.label]));
+  for(const s of sources)s.map.forEach((m,i)=>{if(m.kind!=='exact')c.push([s.label,s.heads[i],m.id?lbl.get(m.id):'',lab[m.kind]])});
+  if(r.dups.length){c.push([],['Doublons retirés'],['Clé / 1re valeur','Gardée depuis','Retirée de']);r.dups.forEach(d=>c.push(d))}
+  if(r.conflicts.length){c.push([],['Même clé, contenu différent (1re ligne gardée)'],['Clé','Gardée depuis','Écartée de']);r.conflicts.forEach(d=>c.push(d))}
+  const wc=XLSX.utils.aoa_to_sheet(c);wc['!cols']=[{wch:42},{wch:34},{wch:34},{wch:18},{wch:11},{wch:12},{wch:11},{wch:11},{wch:10}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Fusion');XLSX.utils.book_append_sheet(wb,wc,'Contrôle');
+  return new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array',cellDates:true})]);
+}
+const drop=$('drop');
+['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('on')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('on')}));
+drop.addEventListener('drop',ev=>addFiles([...ev.dataTransfer.files]));
+$('pick').addEventListener('change',ev=>{addFiles([...ev.target.files]);ev.target.value=''});
+$('files').addEventListener('click',ev=>{const b=ev.target.closest('[data-rm]');if(b){ev.preventDefault();files.splice(+b.dataset.rm,1);refresh()}});
+['optSrc','optDup','optKey'].forEach(id=>$(id).addEventListener('change',()=>{merge();render()}));
+$('maps').addEventListener('change',ev=>{
+  const t=ev.target,d=t.dataset;
+  if(d.use){sheetOf(d.use).use=t.checked;refresh()}
+  else if(d.hdr){const s=sheetOf(d.hdr);s.hdr=Math.max(0,Math.min(s.rows.length-1,(+t.value||1)-1));s.ov={};refresh()}
+  else if(d.ov){const[k,i]=d.ov.split(':');sheetOf(k).ov[i]=t.value;refresh()}
+  else if(t.classList.contains('all'))render();
+});
+$('maps').addEventListener('click',ev=>{const b=ev.target.closest('[data-reset]');if(b){sheetOf(b.dataset.reset).ov={};refresh()}});
+$('go').addEventListener('click',()=>{
+  const m=$('dlMsg');
+  let name=$('optName').value.trim()||'fusion.xlsx';if(!/\.xlsx$/i.test(name))name+='.xlsx';
+  try{
+    const url=URL.createObjectURL(exportBook());
+    const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+    m.textContent='Fichier téléchargé.';
+  }catch(e){m.textContent='Échec de l\'export : '+(e&&e.message||e)}
+});
+refresh();
+}
+</script>
+</body>
+</html>
